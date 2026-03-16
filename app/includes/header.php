@@ -96,6 +96,77 @@ if (!empty($_SESSION['admin_id'])) {
 // Current page for sidebar menu active state (mm-active)
 $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '';
 
+// Staff menu permissions: load allowed menu keys for staff (comma-separated stored in staff.allowed_menus)
+$staff_allowed_menus = [];
+if ($user_role === 'Staff' && !empty($_SESSION['staff_id'])) {
+    $sid = (int)$_SESSION['staff_id'];
+    $col_check = @$DatabaseCo->dbLink->query("SHOW COLUMNS FROM `staff` LIKE 'allowed_menus'");
+    if ($col_check && mysqli_num_rows($col_check) > 0) {
+        $res = @mysqli_fetch_assoc($DatabaseCo->dbLink->query("SELECT allowed_menus FROM staff WHERE index_id=$sid"));
+        $staff_allowed_menus = ($res && isset($res['allowed_menus']) && $res['allowed_menus'] !== '') ? array_map('trim', explode(',', $res['allowed_menus'])) : [];
+    }
+}
+include_once __DIR__ . '/sidebar_menu_config.php';
+
+function staff_can_see_menu($menu_key_or_pages) {
+    global $user_role, $staff_allowed_menus, $sidebar_menu_blocks;
+    if ($user_role === 'Admin') return true;
+    if ($user_role !== 'Staff') return false;
+    if (is_array($menu_key_or_pages)) {
+        foreach ($menu_key_or_pages as $p) {
+            if (in_array($p, $staff_allowed_menus)) return true;
+        }
+        return false;
+    }
+    if (in_array($menu_key_or_pages, $staff_allowed_menus)) return true;
+    // Block key: also true if any page in this block is allowed (submenu-level access)
+    if (isset($sidebar_menu_blocks[$menu_key_or_pages])) {
+        $subs = $sidebar_menu_blocks[$menu_key_or_pages][1] ?? [];
+        foreach ($subs as $item) {
+            $page = is_array($item) ? $item[1] : $item;
+            if (in_array($page, $staff_allowed_menus)) return true;
+        }
+    }
+    return false;
+}
+
+function staff_can_see_page($page) {
+    global $user_role, $staff_allowed_menus, $sidebar_page_to_block;
+    if ($user_role === 'Admin') return true;
+    if ($user_role !== 'Staff') return false;
+    if (in_array($page, $staff_allowed_menus)) return true;
+    $block = $sidebar_page_to_block[$page] ?? null;
+    return $block && in_array($block, $staff_allowed_menus);
+}
+
+/**
+ * Return the first allowed page filename for staff (for redirect when accessing disallowed URL).
+ */
+function staff_first_allowed_page() {
+    global $user_role, $sidebar_menu_blocks;
+    if ($user_role !== 'Staff') return null;
+    foreach ($sidebar_menu_blocks as $block_key => $block_data) {
+        if (!staff_can_see_menu($block_key)) continue;
+        $subs = $block_data[1] ?? [];
+        if (!empty($subs)) {
+            $first = $subs[0];
+            return is_array($first) ? $first[1] : $first;
+        }
+    }
+    return null;
+}
+
+// Enforce menu access: if staff has no permission for this page, redirect to no-access.php
+if ($user_role === 'Staff' && !empty($current_page)) {
+    $is_controlled_page = isset($sidebar_page_to_block[$current_page]);
+    if ($is_controlled_page && !staff_can_see_page($current_page)) {
+        $base = rtrim(dirname($_SERVER['PHP_SELF'] ?? ''), '/\\');
+        $redirect = ($base ? $base . '/' : '') . 'no-access.php';
+        header('Location: ' . $redirect);
+        exit;
+    }
+}
+
 ?>
 
 <!doctype html>
@@ -311,8 +382,8 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
 
 <style>
-
-
+    /* Prevent sidebar overlay from blocking modals */
+    body.modal-open .overlay { display: none !important; pointer-events: none !important; }
 
     .cke_notification_warning {
 
@@ -460,8 +531,7 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
                         </li>
 
-
-
+                        <?php if (staff_can_see_menu('dashboard.php')): ?>
                         <li class="<?php echo ($current_page === 'dashboard.php') ? 'mm-active' : ''; ?>">
 
 
@@ -495,7 +565,9 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
 
                         </li>
+                        <?php endif; ?>
 
+                        <?php if (staff_can_see_menu('comments-listing.php')): ?>
                         <li class="<?php echo ($current_page === 'comments-listing.php') ? 'mm-active' : ''; ?>">
                             <a href="comments-listing.php" class="material-ripple">
                             <i class="fa-solid fa-comments"></i>
@@ -503,6 +575,7 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
                                 <span class="ms-2">Comments</span>
                             </a>
                         </li>
+                        <?php endif; ?>
 
 
 
@@ -514,6 +587,7 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
 
 
+                        <?php if (staff_can_see_menu('temples_india')): ?>
                         <li class="<?php echo in_array($current_page, ['add-temple.php','temple-listing.php','temple-upload.php']) ? 'mm-active' : ''; ?>">
 
 
@@ -538,15 +612,15 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
 
 
-                                <li class="<?php echo ($current_page === 'add-temple.php') ? 'mm-active' : ''; ?>"><a href="add-temple.php">Add New Temple</a></li>
+                                <?php if (staff_can_see_page('add-temple.php')): ?><li class="<?php echo ($current_page === 'add-temple.php') ? 'mm-active' : ''; ?>"><a href="add-temple.php">Add New Temple</a></li><?php endif; ?>
 
 
 
-                                <li class="<?php echo ($current_page === 'temple-listing.php') ? 'mm-active' : ''; ?>"><a href="temple-listing.php">Temples Listing</a></li>
+                                <?php if (staff_can_see_page('temple-listing.php')): ?><li class="<?php echo ($current_page === 'temple-listing.php') ? 'mm-active' : ''; ?>"><a href="temple-listing.php">Temples Listing</a></li><?php endif; ?>
 
 
 
-                                <li class="<?php echo ($current_page === 'temple-upload.php') ? 'mm-active' : ''; ?>"><a href="temple-upload.php">Bulk Upload</a></li>
+                                <?php if (staff_can_see_page('temple-upload.php')): ?><li class="<?php echo ($current_page === 'temple-upload.php') ? 'mm-active' : ''; ?>"><a href="temple-upload.php">Bulk Upload</a></li><?php endif; ?>
 
 
 
@@ -555,9 +629,9 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
 
                         </li>
+                        <?php endif; ?>
 
-
-
+                        <?php if (staff_can_see_menu('temples_abroad')): ?>
                         <li class="<?php echo in_array($current_page, ['add-abroad-temple.php','temple-abroad-listing.php','abroad-upload.php']) ? 'mm-active' : ''; ?>">
 
 
@@ -582,15 +656,15 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
 
 
-                                <li class="<?php echo ($current_page === 'add-abroad-temple.php') ? 'mm-active' : ''; ?>"><a href="add-abroad-temple.php">Add New Temple</a></li>
+                                <?php if (staff_can_see_page('add-abroad-temple.php')): ?><li class="<?php echo ($current_page === 'add-abroad-temple.php') ? 'mm-active' : ''; ?>"><a href="add-abroad-temple.php">Add New Temple</a></li><?php endif; ?>
 
 
 
-                                <li class="<?php echo ($current_page === 'temple-abroad-listing.php') ? 'mm-active' : ''; ?>"><a href="temple-abroad-listing.php"> Temples Listing</a></li>
+                                <?php if (staff_can_see_page('temple-abroad-listing.php')): ?><li class="<?php echo ($current_page === 'temple-abroad-listing.php') ? 'mm-active' : ''; ?>"><a href="temple-abroad-listing.php"> Temples Listing</a></li><?php endif; ?>
 
 
 
-                                <li class="<?php echo ($current_page === 'abroad-upload.php') ? 'mm-active' : ''; ?>"><a href="abroad-upload.php">Bulk Upload</a></li>
+                                <?php if (staff_can_see_page('abroad-upload.php')): ?><li class="<?php echo ($current_page === 'abroad-upload.php') ? 'mm-active' : ''; ?>"><a href="abroad-upload.php">Bulk Upload</a></li><?php endif; ?>
 
 
 
@@ -599,13 +673,12 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
 
                         </li>
-
-
+                        <?php endif; ?>
 
                         <?php
                         $iconic_pages = ['add-iconic-category.php','temple-iconic-category-listing.php','iconic-category-upload.php','iconic_temple_add.php','iconic_temple_list.php','iconic-temple-upload.php','add-iconic_temple_add.php'];
                         $is_iconic_active = in_array($current_page, $iconic_pages);
-                        ?>
+                        if (staff_can_see_menu('iconic_temples')): ?>
                         <li class="<?php echo $is_iconic_active ? 'mm-active' : ''; ?>">
 
 
@@ -642,15 +715,15 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
 
 
-                                        <li class="<?php echo ($current_page === 'add-iconic-category.php') ? 'mm-active' : ''; ?>"><a href="add-iconic-category.php">Add Iconic Homepage</a></li>
+                                        <?php if (staff_can_see_page('add-iconic-category.php')): ?><li class="<?php echo ($current_page === 'add-iconic-category.php') ? 'mm-active' : ''; ?>"><a href="add-iconic-category.php">Add Iconic Homepage</a></li><?php endif; ?>
 
 
 
-                                        <li class="<?php echo ($current_page === 'temple-iconic-category-listing.php') ? 'mm-active' : ''; ?>"><a href="temple-iconic-category-listing.php">Iconic Homepage Listing</a></li>
+                                        <?php if (staff_can_see_page('temple-iconic-category-listing.php')): ?><li class="<?php echo ($current_page === 'temple-iconic-category-listing.php') ? 'mm-active' : ''; ?>"><a href="temple-iconic-category-listing.php">Iconic Homepage Listing</a></li><?php endif; ?>
 
 
 
-                                        <li class="<?php echo ($current_page === 'iconic-category-upload.php') ? 'mm-active' : ''; ?>"><a href="iconic-category-upload.php">Bulk Upload</a></li>
+                                        <?php if (staff_can_see_page('iconic-category-upload.php')): ?><li class="<?php echo ($current_page === 'iconic-category-upload.php') ? 'mm-active' : ''; ?>"><a href="iconic-category-upload.php">Bulk Upload</a></li><?php endif; ?>
 
 
 
@@ -674,15 +747,15 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
 
 
-                                <li class="<?php echo ($current_page === 'iconic_temple_add.php') ? 'mm-active' : ''; ?>"><a href="iconic_temple_add.php">Add Iconic Temple</a></li>
+                                <?php if (staff_can_see_page('iconic_temple_add.php')): ?><li class="<?php echo ($current_page === 'iconic_temple_add.php') ? 'mm-active' : ''; ?>"><a href="iconic_temple_add.php">Add Iconic Temple</a></li><?php endif; ?>
 
 
 
-                                <li class="<?php echo ($current_page === 'iconic_temple_list.php') ? 'mm-active' : ''; ?>"><a href="iconic_temple_list.php"> Iconic Temples Listing</a></li>
+                                <?php if (staff_can_see_page('iconic_temple_list.php')): ?><li class="<?php echo ($current_page === 'iconic_temple_list.php') ? 'mm-active' : ''; ?>"><a href="iconic_temple_list.php"> Iconic Temples Listing</a></li><?php endif; ?>
 
 
 
-                                <li class="<?php echo ($current_page === 'iconic-temple-upload.php') ? 'mm-active' : ''; ?>"><a href="iconic-temple-upload.php">Temples Bulk Upload</a></li>
+                                <?php if (staff_can_see_page('iconic-temple-upload.php')): ?><li class="<?php echo ($current_page === 'iconic-temple-upload.php') ? 'mm-active' : ''; ?>"><a href="iconic-temple-upload.php">Temples Bulk Upload</a></li><?php endif; ?>
 
 
 
@@ -691,9 +764,9 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
 
                         </li>
+                        <?php endif; ?>
 
-
-
+                        <?php if (staff_can_see_menu('mystery_temples')): ?>
                         <li class="<?php echo ($current_page === 'temple-mystery-listing.php') ? 'mm-active' : ''; ?>">
 
 
@@ -722,7 +795,7 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
 
 
-                                <li class="<?php echo ($current_page === 'temple-mystery-listing.php') ? 'mm-active' : ''; ?>"><a href="temple-mystery-listing.php"> Mystery Temples Listing</a></li>
+                                <?php if (staff_can_see_page('temple-mystery-listing.php')): ?><li class="<?php echo ($current_page === 'temple-mystery-listing.php') ? 'mm-active' : ''; ?>"><a href="temple-mystery-listing.php"> Mystery Temples Listing</a></li><?php endif; ?>
 
 
 
@@ -731,13 +804,12 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
 
                         </li>
-
-
+                        <?php endif; ?>
 
                         <?php
                         $mantras_pages = ['mantras_category_add.php','mantras_category.php','add_mantras_subcategory.php','mantras_subcategory.php','mantras_title_add.php','mantras_title.php','mantras_add.php','mantras_list.php','mantras-upload.php'];
                         $is_mantras_active = in_array($current_page, $mantras_pages);
-                        ?>
+                        if (staff_can_see_menu('mantras')): ?>
                         <li class="<?php echo $is_mantras_active ? 'mm-active' : ''; ?>">
 
 
@@ -774,11 +846,11 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
 
 
-                                        <li class="<?php echo ($current_page === 'mantras_category_add.php') ? 'mm-active' : ''; ?>"><a href="mantras_category_add.php"> Mantras Category Add </a></li>
+                                        <?php if (staff_can_see_page('mantras_category_add.php')): ?><li class="<?php echo ($current_page === 'mantras_category_add.php') ? 'mm-active' : ''; ?>"><a href="mantras_category_add.php"> Mantras Category Add </a></li><?php endif; ?>
 
 
 
-                                        <li class="<?php echo ($current_page === 'mantras_category.php') ? 'mm-active' : ''; ?>"><a href="mantras_category.php"> Mantras Category List</a></li>
+                                        <?php if (staff_can_see_page('mantras_category.php')): ?><li class="<?php echo ($current_page === 'mantras_category.php') ? 'mm-active' : ''; ?>"><a href="mantras_category.php"> Mantras Category List</a></li><?php endif; ?>
 
 
 
@@ -810,11 +882,11 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
 
 
-                                        <li class="<?php echo ($current_page === 'add_mantras_subcategory.php') ? 'mm-active' : ''; ?>"><a href="add_mantras_subcategory.php"> Mantras Sub Category Add </a></li>
+                                        <?php if (staff_can_see_page('add_mantras_subcategory.php')): ?><li class="<?php echo ($current_page === 'add_mantras_subcategory.php') ? 'mm-active' : ''; ?>"><a href="add_mantras_subcategory.php"> Mantras Sub Category Add </a></li><?php endif; ?>
 
 
 
-                                        <li class="<?php echo ($current_page === 'mantras_subcategory.php') ? 'mm-active' : ''; ?>"><a href="mantras_subcategory.php"> Mantras Sub Category List </a></li>
+                                        <?php if (staff_can_see_page('mantras_subcategory.php')): ?><li class="<?php echo ($current_page === 'mantras_subcategory.php') ? 'mm-active' : ''; ?>"><a href="mantras_subcategory.php"> Mantras Sub Category List </a></li><?php endif; ?>
 
 
 
@@ -934,11 +1006,11 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
 
 
-                                        <li class="<?php echo ($current_page === 'mantras_title_add.php') ? 'mm-active' : ''; ?>"><a href="mantras_title_add.php"> Mantras Group Add</a></li>
+                                        <?php if (staff_can_see_page('mantras_title_add.php')): ?><li class="<?php echo ($current_page === 'mantras_title_add.php') ? 'mm-active' : ''; ?>"><a href="mantras_title_add.php"> Mantras Group Add</a></li><?php endif; ?>
 
 
 
-                                        <li class="<?php echo ($current_page === 'mantras_title.php') ? 'mm-active' : ''; ?>"><a href="mantras_title.php"> Mantras Group List</a></li>
+                                        <?php if (staff_can_see_page('mantras_title.php')): ?><li class="<?php echo ($current_page === 'mantras_title.php') ? 'mm-active' : ''; ?>"><a href="mantras_title.php"> Mantras Group List</a></li><?php endif; ?>
 
 
 
@@ -978,15 +1050,15 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
 
 
-                                        <li class="<?php echo ($current_page === 'mantras_add.php') ? 'mm-active' : ''; ?>"><a href="mantras_add.php"> Mantras Add</a></li>
+                                        <?php if (staff_can_see_page('mantras_add.php')): ?><li class="<?php echo ($current_page === 'mantras_add.php') ? 'mm-active' : ''; ?>"><a href="mantras_add.php"> Mantras Add</a></li><?php endif; ?>
 
 
 
-                                        <li class="<?php echo ($current_page === 'mantras_list.php') ? 'mm-active' : ''; ?>"><a href="mantras_list.php"> Mantras List</a></li>
+                                        <?php if (staff_can_see_page('mantras_list.php')): ?><li class="<?php echo ($current_page === 'mantras_list.php') ? 'mm-active' : ''; ?>"><a href="mantras_list.php"> Mantras List</a></li><?php endif; ?>
 
 
 
-                                        <li class="<?php echo ($current_page === 'mantras-upload.php') ? 'mm-active' : ''; ?>"><a href="mantras-upload.php"> Bulk Upload</a></li>
+                                        <?php if (staff_can_see_page('mantras-upload.php')): ?><li class="<?php echo ($current_page === 'mantras-upload.php') ? 'mm-active' : ''; ?>"><a href="mantras-upload.php"> Bulk Upload</a></li><?php endif; ?>
 
 
 
@@ -1011,6 +1083,7 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
 
                         </li>
+                        <?php endif; ?>
 
 
 
@@ -1018,6 +1091,7 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
 
 
+                        <?php if (staff_can_see_menu('private_ads')): ?>
                         <li class="<?php echo in_array($current_page, ['private-ads.php','add-new-private-ad.php']) ? 'mm-active' : ''; ?>">
 
 
@@ -1046,9 +1120,9 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
 
 
-                                <li class="<?php echo ($current_page === 'private-ads.php') ? 'mm-active' : ''; ?>"><a href="private-ads.php"> Private Ads List</a></li>
+                                <?php if (staff_can_see_page('private-ads.php')): ?><li class="<?php echo ($current_page === 'private-ads.php') ? 'mm-active' : ''; ?>"><a href="private-ads.php"> Private Ads List</a></li><?php endif; ?>
 
-                                <li class="<?php echo ($current_page === 'add-new-private-ad.php') ? 'mm-active' : ''; ?>"><a href="add-new-private-ad.php"> Add New Private Ads</a></li>
+                                <?php if (staff_can_see_page('add-new-private-ad.php')): ?><li class="<?php echo ($current_page === 'add-new-private-ad.php') ? 'mm-active' : ''; ?>"><a href="add-new-private-ad.php"> Add New Private Ads</a></li><?php endif; ?>
 
 
 
@@ -1057,9 +1131,11 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
 
                         </li>
+                        <?php endif; ?>
 
 
 
+                        <?php if (staff_can_see_menu('temple_request')): ?>
                         <li class="<?php echo ($current_page === 'temple-submission-request.php') ? 'mm-active' : ''; ?>">
 
 
@@ -1085,11 +1161,13 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
 
                         </li>
+                        <?php endif; ?>
 
 
 
 
 
+                        <?php if (staff_can_see_menu('priests')): ?>
                         <li class="<?php echo ($current_page === 'priests-list.php') ? 'mm-active' : ''; ?>">
 
 
@@ -1115,6 +1193,7 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
 
                         </li>
+                        <?php endif; ?>
 
 
 
@@ -1135,8 +1214,7 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
 
                         <?php
-
-
+                        if (staff_can_see_menu('other_pages')) {
 
                         $select = "SELECT * FROM `category` WHERE index_id != '0' ORDER BY index_id DESC";
 
@@ -1201,11 +1279,11 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
 
 
-                                        <li class="<?php echo ($current_page === 'others_page_add.php' && isset($_GET['page_id']) && (string)$_GET['page_id'] === (string)$Row->index_id) ? 'mm-active' : ''; ?>"><a href="others_page_add.php?page_id=<?php echo htmlspecialchars($Row->index_id); ?>"><?php echo htmlspecialchars($Row->name); ?> Add</a></li>
+                                        <?php if (staff_can_see_page('others_page_add.php')): ?><li class="<?php echo ($current_page === 'others_page_add.php' && isset($_GET['page_id']) && (string)$_GET['page_id'] === (string)$Row->index_id) ? 'mm-active' : ''; ?>"><a href="others_page_add.php?page_id=<?php echo htmlspecialchars($Row->index_id); ?>"><?php echo htmlspecialchars($Row->name); ?> Add</a></li><?php endif; ?>
 
 
 
-                                        <li class="<?php echo ($current_page === 'other_page.php' && isset($_GET['page_id']) && (string)$_GET['page_id'] === (string)$Row->index_id) ? 'mm-active' : ''; ?>"><a href="other_page.php?page_id=<?php echo htmlspecialchars($Row->index_id); ?>"><?php echo htmlspecialchars($Row->name); ?> List</a></li>
+                                        <?php if (staff_can_see_page('other_page.php')): ?><li class="<?php echo ($current_page === 'other_page.php' && isset($_GET['page_id']) && (string)$_GET['page_id'] === (string)$Row->index_id) ? 'mm-active' : ''; ?>"><a href="other_page.php?page_id=<?php echo htmlspecialchars($Row->index_id); ?>"><?php echo htmlspecialchars($Row->name); ?> List</a></li><?php endif; ?>
 
 
 
@@ -1251,7 +1329,7 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
                         }
 
-
+                        }
 
                         ?>
 
@@ -1261,7 +1339,7 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
 
 
-                        <?php if ($user_role === 'Admin'): ?>
+                        <?php if ($user_role === 'Admin' || staff_can_see_menu('category_page')): ?>
 
 
 
@@ -1293,11 +1371,11 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
 
 
-                                    <li class="<?php echo ($current_page === 'category_add.php') ? 'mm-active' : ''; ?>"><a href="category_add.php">Add New</a></li>
+                                    <?php if (staff_can_see_page('category_add.php')): ?><li class="<?php echo ($current_page === 'category_add.php') ? 'mm-active' : ''; ?>"><a href="category_add.php">Add New</a></li><?php endif; ?>
 
 
 
-                                    <li class="<?php echo ($current_page === 'category.php') ? 'mm-active' : ''; ?>"><a href="category.php">Page List</a></li>
+                                    <?php if (staff_can_see_page('category.php')): ?><li class="<?php echo ($current_page === 'category.php') ? 'mm-active' : ''; ?>"><a href="category.php">Page List</a></li><?php endif; ?>
 
 
 
@@ -1325,11 +1403,11 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
 
 
-                        <?php if ($user_role === 'Admin'): ?>
+                        <?php if ($user_role === 'Admin' || staff_can_see_menu('staff_list')): ?>
 
 
 
-                            <li class="<?php echo ($current_page === 'stafflist.php') ? 'mm-active' : ''; ?>">
+                            <li class="<?php echo in_array($current_page, ['stafflist.php','bulk_add.php']) ? 'mm-active' : ''; ?>">
 
 
 
@@ -1361,11 +1439,11 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
 
 
-                                    <li class="<?php echo ($current_page === 'stafflist.php') ? 'mm-active' : ''; ?>"><a href="stafflist.php"> Staffs List</a></li>
+                                    <?php if (staff_can_see_page('stafflist.php')): ?><li class="<?php echo ($current_page === 'stafflist.php') ? 'mm-active' : ''; ?>"><a href="stafflist.php"> Staffs List</a></li><?php endif; ?>
 
 
 
- 
+                                    <?php if (staff_can_see_page('bulk_add.php')): ?><li class="<?php echo ($current_page === 'bulk_add.php') ? 'mm-active' : ''; ?>"><a href="bulk_add.php"> Bulk Add</a></li><?php endif; ?>
 
 
 
@@ -1429,7 +1507,7 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
 
 
-                            <?php if ($user_role === 'Admin'): ?>
+                            <?php if ($user_role === 'Admin' || staff_can_see_menu('gallery') || staff_can_see_menu('country') || staff_can_see_menu('state') || staff_can_see_menu('city') || staff_can_see_menu('god')): ?>
 
 
 
@@ -1449,10 +1527,7 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
 
 
-
-
-
-
+                        <?php if ($user_role === 'Admin' || staff_can_see_menu('gallery')): ?>
                         <li class="<?php echo in_array($current_page, ['gallery_add.php','gallery_list.php']) ? 'mm-active' : ''; ?>">
 
 
@@ -1485,11 +1560,11 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
 
 
-                                <li class="<?php echo ($current_page === 'gallery_add.php') ? 'mm-active' : ''; ?>"><a href="gallery_add.php">Add Gallery</a></li>
+                                <?php if (staff_can_see_page('gallery_add.php')): ?><li class="<?php echo ($current_page === 'gallery_add.php') ? 'mm-active' : ''; ?>"><a href="gallery_add.php">Add Gallery</a></li><?php endif; ?>
 
 
 
-                                <li class="<?php echo ($current_page === 'gallery_list.php') ? 'mm-active' : ''; ?>"><a href="gallery_list.php">Galleries Listing</a></li>
+                                <?php if (staff_can_see_page('gallery_list.php')): ?><li class="<?php echo ($current_page === 'gallery_list.php') ? 'mm-active' : ''; ?>"><a href="gallery_list.php">Galleries Listing</a></li><?php endif; ?>
 
 
 
@@ -1498,9 +1573,9 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
 
                         </li>
+                        <?php endif; ?>
 
-
-
+                        <?php if ($user_role === 'Admin' || staff_can_see_menu('country')): ?>
                         <li class="<?php echo in_array($current_page, ['country_add.php','country.php']) ? 'mm-active' : ''; ?>">
 
 
@@ -1533,11 +1608,11 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
 
 
-                                <li class="<?php echo ($current_page === 'country_add.php') ? 'mm-active' : ''; ?>"><a href="country_add.php">Add New Country </a></li>
+                                <?php if (staff_can_see_page('country_add.php')): ?><li class="<?php echo ($current_page === 'country_add.php') ? 'mm-active' : ''; ?>"><a href="country_add.php">Add New Country </a></li><?php endif; ?>
 
 
 
-                                <li class="<?php echo ($current_page === 'country.php') ? 'mm-active' : ''; ?>"><a href="country.php">Countries Listing</a></li>
+                                <?php if (staff_can_see_page('country.php')): ?><li class="<?php echo ($current_page === 'country.php') ? 'mm-active' : ''; ?>"><a href="country.php">Countries Listing</a></li><?php endif; ?>
 
 
 
@@ -1554,9 +1629,9 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
 
                         </li>
+                        <?php endif; ?>
 
-
-
+                        <?php if ($user_role === 'Admin' || staff_can_see_menu('state')): ?>
                         <li class="<?php echo in_array($current_page, ['state_add.php','state.php']) ? 'mm-active' : ''; ?>">
 
 
@@ -1589,11 +1664,11 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
 
 
-                                <li class="<?php echo ($current_page === 'state_add.php') ? 'mm-active' : ''; ?>"><a href="state_add.php">Add New State</a></li>
+                                <?php if (staff_can_see_page('state_add.php')): ?><li class="<?php echo ($current_page === 'state_add.php') ? 'mm-active' : ''; ?>"><a href="state_add.php">Add New State</a></li><?php endif; ?>
 
 
 
-                                <li class="<?php echo ($current_page === 'state.php') ? 'mm-active' : ''; ?>"><a href="state.php">States Listing</a></li>
+                                <?php if (staff_can_see_page('state.php')): ?><li class="<?php echo ($current_page === 'state.php') ? 'mm-active' : ''; ?>"><a href="state.php">States Listing</a></li><?php endif; ?>
 
 
 
@@ -1610,9 +1685,9 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
 
                         </li>
+                        <?php endif; ?>
 
-
-
+                        <?php if ($user_role === 'Admin' || staff_can_see_menu('city')): ?>
                         <li class="<?php echo in_array($current_page, ['city_add.php','city.php']) ? 'mm-active' : ''; ?>">
 
 
@@ -1645,11 +1720,11 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
 
 
-                                <li class="<?php echo ($current_page === 'city_add.php') ? 'mm-active' : ''; ?>"><a href="city_add.php">Add New City</a></li>
+                                <?php if (staff_can_see_page('city_add.php')): ?><li class="<?php echo ($current_page === 'city_add.php') ? 'mm-active' : ''; ?>"><a href="city_add.php">Add New City</a></li><?php endif; ?>
 
 
 
-                                <li class="<?php echo ($current_page === 'city.php') ? 'mm-active' : ''; ?>"><a href="city.php">Cities Listing</a></li>
+                                <?php if (staff_can_see_page('city.php')): ?><li class="<?php echo ($current_page === 'city.php') ? 'mm-active' : ''; ?>"><a href="city.php">Cities Listing</a></li><?php endif; ?>
 
 
 
@@ -1666,9 +1741,9 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
 
                         </li>
+                        <?php endif; ?>
 
-
-
+                        <?php if ($user_role === 'Admin' || staff_can_see_menu('god')): ?>
                         <li class="<?php echo in_array($current_page, ['god_add.php','god.php']) ? 'mm-active' : ''; ?>">
 
 
@@ -1701,11 +1776,11 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
 
 
-                                <li class="<?php echo ($current_page === 'god_add.php') ? 'mm-active' : ''; ?>"><a href="god_add.php">Add New God</a></li>
+                                <?php if (staff_can_see_page('god_add.php')): ?><li class="<?php echo ($current_page === 'god_add.php') ? 'mm-active' : ''; ?>"><a href="god_add.php">Add New God</a></li><?php endif; ?>
 
 
 
-                                <li class="<?php echo ($current_page === 'god.php') ? 'mm-active' : ''; ?>"><a href="god.php">Gods Listing</a></li>
+                                <?php if (staff_can_see_page('god.php')): ?><li class="<?php echo ($current_page === 'god.php') ? 'mm-active' : ''; ?>"><a href="god.php">Gods Listing</a></li><?php endif; ?>
 
 
 
@@ -1722,6 +1797,7 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
 
                         </li>
+                        <?php endif; ?>
 
 
 
@@ -1753,7 +1829,7 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
 
 
-                        <?php if ($user_role === 'Admin'): ?>
+                        <?php if ($user_role === 'Admin' || staff_can_see_menu('subscribe_list')): ?>
 
 
 
@@ -1785,7 +1861,7 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
 
 
-                                <li class="<?php echo ($current_page === 'subscribe_list.php') ? 'mm-active' : ''; ?>"><a href="subscribe_list.php">Subscribers List</a></li>
+                                <?php if (staff_can_see_page('subscribe_list.php')): ?><li class="<?php echo ($current_page === 'subscribe_list.php') ? 'mm-active' : ''; ?>"><a href="subscribe_list.php">Subscribers List</a></li><?php endif; ?>
 
 
 
@@ -1801,7 +1877,7 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
 
 
-                        <?php if ($user_role === 'Admin'): ?>
+                        <?php if ($user_role === 'Admin' || staff_can_see_menu('settings')): ?>
 
 
 
@@ -1841,9 +1917,7 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
 
 
-                                    <li class="<?php echo ($current_page === 'setting-app.php') ? 'mm-active' : ''; ?>">
-
-
+                                    <?php if (staff_can_see_page('setting-app.php')): ?><li class="<?php echo ($current_page === 'setting-app.php') ? 'mm-active' : ''; ?>">
 
 
 
@@ -1851,15 +1925,11 @@ $current_page = isset($_SERVER['PHP_SELF']) ? basename($_SERVER['PHP_SELF']) : '
 
 
 
-
-
-
-
                                             Business Setting</a>
 
 
 
-                                    </li>
+                                    </li><?php endif; ?>
 
 
 
