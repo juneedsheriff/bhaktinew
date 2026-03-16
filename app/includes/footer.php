@@ -14,7 +14,7 @@
 
  <!--/.footer content-->
 
- <div class="overlay"></div>
+ <div class="overlay" id="sidebar-overlay" aria-hidden="true"></div>
 
  </div>
 
@@ -189,6 +189,15 @@
 
  <script src="https://cdn.jsdelivr.net/npm/select2@4.0.13/dist/js/select2.min.js"></script>
 
+ <script>
+ (function($) {
+   $(document).ready(function() {
+     $(document.body).on('show.bs.modal', '.modal', function() {
+       $('.overlay').removeClass('active');
+     });
+   });
+ })(jQuery);
+ </script>
 
  </body>
 

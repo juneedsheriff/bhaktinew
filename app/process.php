@@ -1,6 +1,6 @@
 <?php
 header("Access-Control-Allow-Credentials: true");
-header("Access-Control-Allow-Origin: https://bhakti-v1.webtechsoftwaresolutions.com");
+header("Access-Control-Allow-Origin: https://m.bhaktikalpa.com");
 include_once './class/databaseConn.php';
 
 include_once 'lib/requestHandler.php';
@@ -48,12 +48,13 @@ if (isset($_POST['action']) && $_POST['action'] == 'login') {
 
     } else {
 
-        // STAFF LOGIN
-        $int = (int) filter_var($username, FILTER_SANITIZE_NUMBER_INT);
+        // STAFF LOGIN (by email/username and password)
+        $username_esc = $DatabaseCo->dbLink->real_escape_string($username);
+        $password_enc = $DatabaseCo->dbLink->real_escape_string(base64_encode($password));
 
         $query = "SELECT * FROM staff 
-                  WHERE index_id='$int' 
-                  AND password='" . base64_encode($password) . "'";
+                  WHERE LOWER(TRIM(username)) = LOWER('$username_esc') 
+                  AND password = '$password_enc'";
 
         $res = $DatabaseCo->dbLink->query($query);
         $num2 = mysqli_num_rows($res);

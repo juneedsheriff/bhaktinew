@@ -2,6 +2,13 @@
 include_once './includes/header.php';
 include_once './class/fileUploader.php';
 
+// Only Admin can add/update staff
+if (isset($_REQUEST['form_action']) && $_REQUEST['form_action'] == 'Add' && empty($_SESSION['admin_id'])) {
+    $base = rtrim(dirname($_SERVER['PHP_SELF'] ?? ''), '/');
+    header('Location: ' . ($base ? $base . '/' : '') . 'dashboard.php');
+    exit;
+}
+
 if($_REQUEST['form_action'] == "Add")
 {
 	$id= $xssClean->clean_input($_REQUEST['get_id']);	
@@ -10,14 +17,28 @@ if($_REQUEST['form_action'] == "Add")
 	$address=  $xssClean->clean_input($_REQUEST['address']);
 	$username= trim($xssClean->clean_input($_REQUEST['username']));
 	$designation=$xssClean->clean_input($_REQUEST['designation']);
-	$password=base64_encode($_REQUEST['password']);	
+	$password=base64_encode($_REQUEST['password']);
+	$allowed_menus = '';
+	if (!empty($_POST['allowed_menus']) && is_array($_POST['allowed_menus'])) {
+		$allowed_menus = implode(',', array_map(function($v) use ($DatabaseCo) {
+			return $DatabaseCo->dbLink->real_escape_string(trim($v));
+		}, $_POST['allowed_menus']));
+	}
 
+	// Ensure allowed_menus column exists (for role-based menu)
+	$chk = @$DatabaseCo->dbLink->query("SHOW COLUMNS FROM `staff` LIKE 'allowed_menus'");
+	if (!$chk || mysqli_num_rows($chk) == 0) {
+		@$DatabaseCo->dbLink->query("ALTER TABLE `staff` ADD COLUMN `allowed_menus` TEXT NULL DEFAULT NULL AFTER `designation`");
+	}
+
+	// Main INSERT/UPDATE
 	if($id>0){
-		$DatabaseCo->dbLink->query("UPDATE `staff` SET `name` = '$name', `mobile` = '$mobile', `address` = '$address', `designation` = '$designation', `password` = '$password' WHERE `index_id` = '$id'") or die(mysqli_error($DatabaseCo->dbLink));
+		$allowed_esc = $DatabaseCo->dbLink->real_escape_string($allowed_menus);
+		$DatabaseCo->dbLink->query("UPDATE `staff` SET `name` = '$name', `mobile` = '$mobile', `address` = '$address', `designation` = '$designation', `password` = '$password', `allowed_menus` = '$allowed_esc' WHERE `index_id` = '$id'") or die(mysqli_error($DatabaseCo->dbLink));
 	} else {
-		$DatabaseCo->dbLink->query("INSERT INTO `staff` (`name`,`mobile`,`address`,`username`,`password`,`designation`) VALUES ('$name','$mobile','$address','$username','$password','$designation')") or die(mysqli_error($DatabaseCo->dbLink));
+		$allowed_esc = $DatabaseCo->dbLink->real_escape_string($allowed_menus);
+		$DatabaseCo->dbLink->query("INSERT INTO `staff` (`name`,`mobile`,`address`,`username`,`password`,`designation`,`allowed_menus`) VALUES ('$name','$mobile','$address','$username','$password','$designation','$allowed_esc')") or die(mysqli_error($DatabaseCo->dbLink));
     	$id=mysqli_insert_id($DatabaseCo->dbLink);
-    	// $DatabaseCo->dbLink->query("INSERT INTO `staff_privilege` (`staff_id`, `driver_view`, `driver_add`, `driver_edit`, `driver_delete`, `driver_approval`, `agency_view`, `agency_add`, `agency_edit`, `agency_delete`, `agency_approval`, `vehicle_view`, `vehicle_add`, `vehicle_edit`, `vehicle_delete`, `vehicle_approval`, `wallet_update`, `wallet_approval`, `affiliates_view`, `affiliates_add`, `affiliates_edit`, `affiliates_delete`, `affiliates_approval`, `packages_view`, `packages_update`, `packages_delete`, `trips_live`, `trips_history`) VALUES ('$id', '0', '0', '0', '0', '0', '0', '0', '0', '0', '0', '0', '0', '0', '0', '0', '0', '0', '0', '0', '0', '0', '0','0', '0', '0', '0', '0')");
     }
 
 	$uploadimage = new ImageUploader($DatabaseCo);
